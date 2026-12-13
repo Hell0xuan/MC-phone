@@ -79,6 +79,8 @@ jobs:
           git commit -am "CI: Update gl4es"
           git push
 
+      - name: Install build tools
+        run: brew install make ldid
       - name: Build for ${{ matrix.platform_name }}
         run: |
           export PATH=/opt/homebrew/bin:$PATH
