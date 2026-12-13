@@ -21,7 +21,6 @@
 #include <string.h>
 
 static os_unfair_lock g_inputEventLock = OS_UNFAIR_LOCK_INIT;
-static GLFWInputEvent g_pumpEventsBuffer[8000];
 
 #include "jni.h"
 #include "glfw_keycodes.h"
@@ -29,6 +28,8 @@ static GLFWInputEvent g_pumpEventsBuffer[8000];
 #include "utils.h"
 
 #include "JavaLauncher.h"
+
+static GLFWInputEvent g_pumpEventsBuffer[8000];
 
 jint (*orig_ProcessImpl_forkAndExec)(JNIEnv *env, jobject process, jint mode, jbyteArray helperpath, jbyteArray prog, jbyteArray argBlock, jint argc, jbyteArray envBlock, jint envc, jbyteArray dir, jintArray std_fds, jboolean redirectErrorStream);
 jlong (*orig_ProcessHandleImpl_isAlive0)(JNIEnv *env, jclass clazz, jlong jpid);
