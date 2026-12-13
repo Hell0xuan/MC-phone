@@ -79,6 +79,12 @@ jobs:
           git commit -am "CI: Update gl4es"
           git push
 
+      - name: Clone submodules
+        run: |
+          git clone --depth 1 https://github.com/khanhduytran0/DBNumberedSlider Natives/external/DBNumberedSlider
+          git clone --depth 1 -b jev/main https://github.com/khanhduytran0/fishhook Natives/external/fishhook
+          git clone --depth 1 https://github.com/AFNetworking/AFNetworking Natives/external/AFNetworking
+          git clone --depth 1 https://github.com/MobileGL-Dev/MobileGlues Natives/external/MobileGlues
       - name: Set up JDK 8
         uses: actions/setup-java@v4
         with:
