@@ -14,6 +14,7 @@
 - (void)loadDetailsOfMod:(NSMutableDictionary *)item;
 
 - (void)installModpackFromDetail:(NSDictionary *)modDetail atIndex:(NSUInteger)selectedVersion;
++ (void)installModpackFromLocalFile:(NSString *)filePath;
 - (void)downloader:(MinecraftResourceDownloadTask *)downloader submitDownloadTasksFromPackage:(NSString *)packagePath toPath:(NSString *)destPath;
 
 - (id)getEndpoint:(NSString *)endpoint params:(NSDictionary *)params;

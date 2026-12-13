@@ -56,4 +56,16 @@
         object:self userInfo:userInfo];
 }
 
++ (void)installModpackFromLocalFile:(NSString *)filePath {
+    if (filePath.length == 0) {
+        return;
+    }
+    NSDictionary *userInfo = @{
+        @"localFilePath": filePath
+    };
+    [NSNotificationCenter.defaultCenter
+        postNotificationName:@"InstallModpack"
+        object:nil userInfo:userInfo];
+}
+
 @end

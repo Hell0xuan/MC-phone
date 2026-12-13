@@ -1,3 +1,4 @@
+#import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #import "AFNetworking.h"
 #import "LauncherNavigationController.h"
 #import "ModpackInstallViewController.h"
@@ -14,7 +15,7 @@
 #define kCurseForgeClassIDModpack 4471
 #define kCurseForgeClassIDMod 6
 
-@interface ModpackInstallViewController()<UIContextMenuInteractionDelegate>
+@interface ModpackInstallViewController()<UIContextMenuInteractionDelegate, UIDocumentPickerDelegate>
 @property(nonatomic) UISearchController *searchController;
 @property(nonatomic) UIMenu *currentMenu;
 @property(nonatomic) NSMutableArray *list;
@@ -28,6 +29,11 @@
     [super viewDidLoad];
 
     //NSString *curseforgeAPIKey = CONFIG_CURSEFORGE_API_KEY;
+    self.navigationItem.leftBarButtonItem = [[UIBarButtonItem alloc]
+        initWithTitle:localize(@"profile.title.import_mrpack", nil)
+        style:UIBarButtonItemStylePlain
+        target:self
+        action:@selector(actionImportMrpack)];
     self.searchController = [[UISearchController alloc] initWithSearchResultsController:nil];
     self.searchController.searchResultsUpdater = self;
     self.searchController.obscuresBackgroundDuringPresentation = NO;
@@ -39,6 +45,48 @@
         // mcVersion
     }.mutableCopy;
     [self updateSearchResults];
+}
+
+- (void)actionImportMrpack {
+    NSMutableArray<UTType *> *types = [NSMutableArray new];
+    UTType *mrpackType = [UTType typeWithFilenameExtension:@"mrpack"];
+    if (mrpackType) {
+        [types addObject:mrpackType];
+    }
+    [types addObject:UTTypeZIP];
+    [types addObject:UTTypeData];
+
+    UIDocumentPickerViewController *documentPicker = [[UIDocumentPickerViewController alloc]
+        initForOpeningContentTypes:types
+        asCopy:YES];
+    documentPicker.delegate = self;
+    documentPicker.modalPresentationStyle = UIModalPresentationFormSheet;
+    [self presentViewController:documentPicker animated:YES completion:nil];
+}
+
+- (void)importMrpackAtURL:(NSURL *)url {
+    if (!url) {
+        return;
+    }
+    NSString *tempFilename = [NSString stringWithFormat:@"%@_%@", NSUUID.UUID.UUIDString, url.lastPathComponent ?: @"import.mrpack"];
+    NSString *tempPath = [NSTemporaryDirectory() stringByAppendingPathComponent:tempFilename];
+    NSError *error = nil;
+    [NSFileManager.defaultManager removeItemAtPath:tempPath error:nil];
+    if (![NSFileManager.defaultManager copyItemAtURL:url toURL:[NSURL fileURLWithPath:tempPath] error:&error]) {
+        showDialog(localize(@"Error", nil), error.localizedDescription ?: @"Failed to read selected .mrpack file.");
+        return;
+    }
+    [self.navigationController dismissViewControllerAnimated:YES completion:^{
+        [ModpackAPI installModpackFromLocalFile:tempPath];
+    }];
+}
+
+- (void)documentPicker:(UIDocumentPickerViewController *)controller didPickDocumentsAtURLs:(NSArray<NSURL *> *)urls {
+    [self importMrpackAtURL:urls.firstObject];
+}
+
+- (void)documentPicker:(UIDocumentPickerViewController *)controller didPickDocumentAtURL:(NSURL *)url {
+    [self importMrpackAtURL:url];
 }
 
 - (void)loadSearchResultsWithPrevList:(BOOL)prevList {

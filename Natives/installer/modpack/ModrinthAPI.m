@@ -1,6 +1,7 @@
 #import "MinecraftResourceDownloadTask.h"
 #import "ModrinthAPI.h"
 #import "PLProfiles.h"
+#import "utils.h"
 
 @implementation ModrinthAPI
 
@@ -40,7 +41,7 @@
             @"id": hit[@"project_id"],
             @"title": hit[@"title"],
             @"description": hit[@"description"],
-            @"imageUrl": hit[@"icon_url"]
+            @"imageUrl": hit[@"icon_url"] ?: @""
         }.mutableCopy];
     }
     self.reachedLastPage = result.count >= [response[@"total_hits"] unsignedLongValue];
@@ -59,10 +60,17 @@
     NSMutableArray<NSString *> *sizes = [NSMutableArray new];
     [response enumerateObjectsUsingBlock:
   ^(NSDictionary *version, NSUInteger i, BOOL *stop) {
-        NSDictionary *file = [version[@"files"] firstObject];
-        mcNames[i] = [version[@"game_versions"] firstObject];
-        sizes[i] = file[@"size"];
-        urls[i] = file[@"url"];
+        NSArray *files = version[@"files"];
+        NSDictionary *file = [files firstObject];
+        for (NSDictionary *candidate in files) {
+            if ([candidate[@"primary"] boolValue]) {
+                file = candidate;
+                break;
+            }
+        }
+        mcNames[i] = [version[@"game_versions"] firstObject] ?: @"";
+        sizes[i] = file[@"size"] ?: @(0);
+        urls[i] = file[@"url"] ?: @"";
         NSDictionary *hashesMap = file[@"hashes"];
         hashes[i] = hashesMap[@"sha1"] ?: [NSNull null];
     }];
@@ -75,78 +83,146 @@
 }
 
 - (void)downloader:(MinecraftResourceDownloadTask *)downloader submitDownloadTasksFromPackage:(NSString *)packagePath toPath:(NSString *)destPath {
-    NSError *error;
+    NSError *error = nil;
     UZKArchive *archive = [[UZKArchive alloc] initWithPath:packagePath error:&error];
-    if (error) {
-        [downloader finishDownloadWithErrorString:[NSString stringWithFormat:@"Failed to open modpack package: %@", error.localizedDescription]];
+    if (!archive || error) {
+        [downloader finishDownloadWithErrorString:[NSString stringWithFormat:@"Failed to open modpack package: %@", error.localizedDescription ?: @"Invalid archive"]];
         return;
     }
 
+    error = nil;
     NSData *indexData = [archive extractDataFromFile:@"modrinth.index.json" error:&error];
-    NSDictionary* indexDict = [NSJSONSerialization JSONObjectWithData:indexData options:kNilOptions error:&error];
-    if (error) {
-        [downloader finishDownloadWithErrorString:[NSString stringWithFormat:@"Failed to parse modrinth.index.json: %@", error.localizedDescription]];
+    if (!indexData || error) {
+        [downloader finishDownloadWithErrorString:[NSString stringWithFormat:@"Failed to read modrinth.index.json: %@", error.localizedDescription ?: @"File not found in .mrpack"]];
         return;
     }
 
-    downloader.progress.totalUnitCount = [indexDict[@"files"] count];
-    for (NSDictionary *indexFile in indexDict[@"files"]) {
-/*
-        if ([indexFile[@"downloads"] count] > 1) {
-            [downloader finishDownloadWithErrorString:[NSString stringWithFormat:@"Unhandled multiple files download %@", indexFile[@"downloads"]]];
-            return;
-        }
-*/
-        NSString *url = [indexFile[@"downloads"] firstObject];
-        NSString *sha = indexFile[@"hashes"][@"sha1"];
-        NSString *path = [destPath stringByAppendingPathComponent:indexFile[@"path"]];
-        NSUInteger size = [indexFile[@"fileSize"] unsignedLongLongValue];
-        NSURLSessionDownloadTask *task = [downloader createDownloadTask:url size:size sha:sha altName:nil toPath:path];
-        if (task) {
-            [downloader.fileList addObject:indexFile[@"path"]];
-            [task resume];
-        } else if (!downloader.progress.cancelled) {
-            downloader.progress.completedUnitCount++;
-        } else {
-            return; // cancelled
-        }
+    error = nil;
+    NSDictionary *indexDict = [NSJSONSerialization JSONObjectWithData:indexData options:kNilOptions error:&error];
+    if (![indexDict isKindOfClass:NSDictionary.class] || error) {
+        [downloader finishDownloadWithErrorString:[NSString stringWithFormat:@"Failed to parse modrinth.index.json: %@", error.localizedDescription ?: @"Invalid JSON"]];
+        return;
     }
 
+    NSString *packName = [indexDict[@"name"] isKindOfClass:NSString.class]
+        ? [indexDict[@"name"] stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet]
+        : nil;
+    if (packName.length == 0) {
+        packName = packagePath.lastPathComponent.stringByDeletingPathExtension;
+    }
+    if (packName.length == 0) {
+        packName = @"Imported Modpack";
+    }
+
+    if (destPath.length == 0) {
+        NSString *dirName = [ModpackUtils sanitizeDirectoryName:packName];
+        destPath = [NSString stringWithFormat:@"%s/custom_gamedir/%@", getenv("GAME_DIR"), dirName];
+    }
+
+    error = nil;
+    if (![NSFileManager.defaultManager createDirectoryAtPath:destPath withIntermediateDirectories:YES attributes:nil error:&error]) {
+        [downloader finishDownloadWithErrorString:[NSString stringWithFormat:@"Failed to create modpack directory: %@", error.localizedDescription]];
+        return;
+    }
+
+    // Extract overrides and client-overrides first
+    error = nil;
     [ModpackUtils archive:archive extractDirectory:@"overrides" toPath:destPath error:&error];
     if (error) {
         [downloader finishDownloadWithErrorString:[NSString stringWithFormat:@"Failed to extract overrides from modpack package: %@", error.localizedDescription]];
         return;
     }
 
+    error = nil;
     [ModpackUtils archive:archive extractDirectory:@"client-overrides" toPath:destPath error:&error];
     if (error) {
         [downloader finishDownloadWithErrorString:[NSString stringWithFormat:@"Failed to extract client-overrides from modpack package: %@", error.localizedDescription]];
         return;
     }
 
-    // Delete package cache
-    [NSFileManager.defaultManager removeItemAtPath:packagePath error:nil];
-
-    // Download dependency client json (if available)
-    NSDictionary<NSString *, NSString *> *depInfo = [ModpackUtils infoForDependencies:indexDict[@"dependencies"]];
-    if (depInfo[@"json"]) {
-        NSString *jsonPath = [NSString stringWithFormat:@"%1$s/versions/%2$@/%2$@.json", getenv("GAME_DIR"), depInfo[@"id"]];
-        NSURLSessionDownloadTask *task = [downloader createDownloadTask:depInfo[@"json"] size:0 sha:nil altName:nil toPath:jsonPath];
-        [task resume];
-    }
-    // TODO: automation for Forge
-
-    // Create profile
+    // Extract icon if bundled in archive, otherwise fallback to temporary icon from online search
+    NSData *iconData = [archive extractDataFromFile:@"icon.png" error:nil];
     NSString *tmpIconPath = [NSTemporaryDirectory() stringByAppendingPathComponent:@"icon.png"];
-    PLProfiles.current.profiles[indexDict[@"name"]] = @{
+    if (!iconData && [NSFileManager.defaultManager fileExistsAtPath:tmpIconPath]) {
+        iconData = [NSData dataWithContentsOfFile:tmpIconPath];
+    }
+    [NSFileManager.defaultManager removeItemAtPath:tmpIconPath error:nil];
+
+    // Queue all client-compatible files from modrinth.index.json
+    NSArray *files = [indexDict[@"files"] isKindOfClass:NSArray.class] ? indexDict[@"files"] : @[];
+    for (NSDictionary *indexFile in files) {
+        if (![indexFile isKindOfClass:NSDictionary.class]) {
+            continue;
+        }
+        NSDictionary *env = indexFile[@"env"];
+        if ([env isKindOfClass:NSDictionary.class] && [env[@"client"] isEqualToString:@"unsupported"]) {
+            NSLog(@"[ModpackDL] Skipping server-only file: %@", indexFile[@"path"]);
+            continue;
+        }
+
+        NSString *relPath = indexFile[@"path"];
+        if (![ModpackUtils isSafeRelativePath:relPath]) {
+            NSLog(@"[ModpackDL] Skipping unsafe path in modrinth.index.json: %@", relPath);
+            continue;
+        }
+
+        NSArray<NSString *> *downloads = [indexFile[@"downloads"] isKindOfClass:NSArray.class] ? indexFile[@"downloads"] : @[];
+        NSDictionary *hashes = [indexFile[@"hashes"] isKindOfClass:NSDictionary.class] ? indexFile[@"hashes"] : nil;
+        NSString *sha = [hashes[@"sha1"] isKindOfClass:NSString.class] ? hashes[@"sha1"] : nil;
+        NSString *path = [destPath stringByAppendingPathComponent:relPath];
+        NSUInteger size = [indexFile[@"fileSize"] unsignedLongLongValue];
+
+        [downloader enqueueModpackDownloadWithURLs:downloads size:size sha:sha altName:relPath toPath:path];
+    }
+
+    // Delete temporary package cache only if it resides in NSTemporaryDirectory
+    NSString *tmpDir = [NSTemporaryDirectory() stringByStandardizingPath];
+    NSString *stdPkgPath = [packagePath stringByStandardizingPath];
+    if ([stdPkgPath hasPrefix:tmpDir]) {
+        [NSFileManager.defaultManager removeItemAtPath:packagePath error:nil];
+    }
+
+    // Download dependency client json (Fabric/Quilt) or prepare loader notice (Forge/NeoForge)
+    NSDictionary<NSString *, NSString *> *depInfo = [ModpackUtils infoForDependencies:indexDict[@"dependencies"]];
+    NSString *versionId = depInfo[@"id"] ?: @"latest-release";
+    if (depInfo[@"json"]) {
+        NSString *jsonPath = [NSString stringWithFormat:@"%1$s/versions/%2$@/%2$@.json", getenv("GAME_DIR"), versionId];
+        [downloader enqueueModpackDownloadWithURLs:@[depInfo[@"json"]]
+                                              size:0
+                                               sha:nil
+                                           altName:[versionId stringByAppendingString:@".json"]
+                                            toPath:jsonPath];
+    }
+
+    downloader.completionTitle = localize(@"modpack.import.success.title", nil);
+    NSString *loaderName = depInfo[@"loader"];
+    if ([loaderName isEqualToString:@"Forge"] || [loaderName isEqualToString:@"NeoForge"]) {
+        NSString *loaderJsonPath = [NSString stringWithFormat:@"%1$s/versions/%2$@/%2$@.json", getenv("GAME_DIR"), versionId];
+        if (![NSFileManager.defaultManager fileExistsAtPath:loaderJsonPath]) {
+            downloader.completionMessage = [NSString stringWithFormat:localize(@"modpack.import.loader_notice", nil),
+                                            packName, loaderName, depInfo[@"loaderVersion"] ?: versionId];
+        } else {
+            downloader.completionMessage = [NSString stringWithFormat:localize(@"modpack.import.success.message", nil), packName];
+        }
+    } else {
+        downloader.completionMessage = [NSString stringWithFormat:localize(@"modpack.import.success.message", nil), packName];
+    }
+
+    // Create or update profile
+    NSMutableDictionary *profile = @{
         @"gameDir": [NSString stringWithFormat:@"./custom_gamedir/%@", destPath.lastPathComponent],
-        @"name": indexDict[@"name"],
-        @"lastVersionId": depInfo[@"id"],
-        @"icon": [NSString stringWithFormat:@"data:image/png;base64,%@",
-            [[NSData dataWithContentsOfFile:tmpIconPath]
-            base64EncodedStringWithOptions:0]]
+        @"name": packName,
+        @"lastVersionId": versionId
     }.mutableCopy;
-    PLProfiles.current.selectedProfileName = indexDict[@"name"];
+    if (iconData.length > 0) {
+        profile[@"icon"] = [NSString stringWithFormat:@"data:image/png;base64,%@",
+                            [iconData base64EncodedStringWithOptions:0]];
+    }
+    PLProfiles.current.profiles[packName] = profile;
+    PLProfiles.current.selectedProfileName = packName;
+
+    // Start bounded concurrent download queue
+    [downloader startModpackDownloadQueue];
 }
 
 @end

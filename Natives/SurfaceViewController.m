@@ -304,6 +304,11 @@ static GameSurfaceView* pojavWindow;
 - (void)dealloc {
     [self.displayLink invalidate];
     self.displayLink = nil;
+    NSNotificationCenter *nc = NSNotificationCenter.defaultCenter;
+    if (self.mouseConnectCallback) [nc removeObserver:self.mouseConnectCallback];
+    if (self.mouseDisconnectCallback) [nc removeObserver:self.mouseDisconnectCallback];
+    if (self.controllerConnectCallback) [nc removeObserver:self.controllerConnectCallback];
+    if (self.controllerDisconnectCallback) [nc removeObserver:self.controllerDisconnectCallback];
 }
 
 - (void)viewDidAppear:(BOOL)animated {
@@ -336,7 +341,14 @@ static GameSurfaceView* pojavWindow;
         return;
     }
     // More 1024MB is necessary for other memory regions (native, Java GC, etc.)
-    int limit = getPrefInt(@"java.allocated_memory") + 1024;
+    int allocmem;
+    if (getPrefBool(@"java.auto_ram")) {
+        CGFloat autoRatio = 0.4;
+        allocmem = roundf((NSProcessInfo.processInfo.physicalMemory >> 20) * autoRatio);
+    } else {
+        allocmem = getPrefInt(@"java.allocated_memory");
+    }
+    int limit = allocmem + 1024;
     if (memorystatus_control(MEMORYSTATUS_CMD_SET_JETSAM_TASK_LIMIT, getpid(), limit, NULL, 0) == -1) {
         NSLog(@"Failed to set Jetsam task limit: error: %s", strerror(errno));
     } else {
@@ -464,7 +476,7 @@ static GameSurfaceView* pojavWindow;
 }
 
 - (void)launchMinecraft {
-    dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INTERACTIVE, 0), ^{
         int minVersion = [self.metadata[@"javaVersion"][@"majorVersion"] intValue];
         if (minVersion == 0) {
             minVersion = [self.metadata[@"javaVersion"][@"version"] intValue];

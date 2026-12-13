@@ -332,3 +332,10 @@
 "controller_configurator.section.footer.menu_mappings" = "Bindings when the mouse is not locked, such as on the title screen or in the pause menu.";
 "controller_configurator.section.controller_style" = "Controller type";
 "controller_configurator.section.footer.controller_style" = "Show different controller button names in this configurator.";
+
+"profile.title.import_mrpack" = "Import .mrpack";
+"modpack.import.success.title" = "Modpack Imported";
+"modpack.import.success.message" = "“%@” has been imported successfully.";
+"modpack.import.loader_notice" = "“%@” has been imported.\n\nThis modpack requires %@ (%@). If it is not installed yet, please install it from Profiles → + → Forge.";
+"modpack.import.partial_fail" = "%lu file(s) failed to download after retries. You can re-import the .mrpack to retry only missing files:\n• %@";
+"modpack.import.busy" = "Another download or import is currently in progress. Please wait until it finishes.";

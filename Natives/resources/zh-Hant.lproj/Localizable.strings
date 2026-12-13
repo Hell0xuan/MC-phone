@@ -191,3 +191,10 @@
 "preference.title.debug_show_layout_overlap" = "顯示重複的佈局";
 "preference.detail.debug_show_layout_overlap" = "通過用透明顏色來覆蓋所有視圖，來顯示重複的視圖";
 "controller_configurator.playstation.title.named_back" = "選擇";
+
+"profile.title.import_mrpack" = "匯入 .mrpack";
+"modpack.import.success.title" = "整合包匯入完成";
+"modpack.import.success.message" = "已成功匯入整合包「%@」。";
+"modpack.import.loader_notice" = "已成功匯入整合包「%@」。\n\n此整合包需要 %@（%@）。若尚未安裝該載入器，請前往「設定檔」→「+」→「Forge」進行安裝。";
+"modpack.import.partial_fail" = "有 %lu 個檔案在多次重試後仍下載失敗，重新匯入該 .mrpack 可僅補下載缺失檔案：\n• %@";
+"modpack.import.busy" = "目前有正在進行的下載或匯入任務，請等待完成後重試。";

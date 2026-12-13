@@ -1,6 +1,9 @@
 #import "PLLogOutputView.h"
 #import "SurfaceViewController.h"
 #import "utils.h"
+#include <os/lock.h>
+
+#define kMaxLogLines 2000
 
 @interface PLLogOutputView()<UITableViewDataSource, UITableViewDelegate>
 @property(nonatomic) UITableView* logTableView;
@@ -10,6 +13,10 @@
 @implementation PLLogOutputView
 static BOOL fatalErrorOccurred;
 static NSMutableArray* logLines;
+static NSMutableArray* pendingLogLines;
+static os_unfair_lock logLock = OS_UNFAIR_LOCK_INIT;
+static BOOL logFlushScheduled;
+static BOOL logNeedsReload;
 static PLLogOutputView* current;
 
 - (instancetype)initWithFrame:(CGRect)frame {
@@ -23,6 +30,9 @@ static PLLogOutputView* current;
     frame.origin.y = 0;
 
     logLines = [NSMutableArray new];
+    pendingLogLines = [NSMutableArray new];
+    logFlushScheduled = NO;
+    logNeedsReload = NO;
     self.backgroundColor = [UIColor colorWithWhite:0 alpha:0.5];
     self.navController.view.hidden = YES;
 
@@ -99,7 +109,11 @@ static PLLogOutputView* current;
 }
 
 - (void)actionClearLogOutput {
+    os_unfair_lock_lock(&logLock);
+    [pendingLogLines removeAllObjects];
+    os_unfair_lock_unlock(&logLock);
     [logLines removeAllObjects];
+    logNeedsReload = NO;
     [self.logTableView reloadData];
 }
 
@@ -128,10 +142,19 @@ static PLLogOutputView* current;
         return;
     }
 
-    UIViewAnimationOptions opt = self.navController.view.hidden ? UIViewAnimationOptionCurveEaseOut : UIViewAnimationOptionCurveEaseIn;
+    BOOL willShow = self.navController.view.hidden;
+    if (willShow && logNeedsReload) {
+        logNeedsReload = NO;
+        [self.logTableView reloadData];
+        if (logLines.count > 0) {
+            NSIndexPath *lastPath = [NSIndexPath indexPathForRow:logLines.count - 1 inSection:0];
+            [self.logTableView scrollToRowAtIndexPath:lastPath atScrollPosition:UITableViewScrollPositionBottom animated:NO];
+        }
+    }
+
     [UIView transitionWithView:self duration:0.4 options:UIViewAnimationOptionCurveEaseOut animations:^(void){
         CGRect frame = self.frame;
-        frame.origin.y = self.navController.view.hidden ? 0 : frame.size.height;
+        frame.origin.y = willShow ? 0 : frame.size.height;
         self.navController.view.hidden = NO;
         self.frame = frame;
     } completion: ^(BOOL finished) {
@@ -139,39 +162,88 @@ static PLLogOutputView* current;
     }];
 }
 
++ (void)_flushPendingLogs {
+    NSArray *batch = nil;
+    os_unfair_lock_lock(&logLock);
+    logFlushScheduled = NO;
+    if (pendingLogLines.count > 0) {
+        batch = [pendingLogLines copy];
+        [pendingLogLines removeAllObjects];
+    }
+    os_unfair_lock_unlock(&logLock);
+
+    if (batch.count == 0 || !current) {
+        return;
+    }
+
+    [logLines addObjectsFromArray:batch];
+    if (logLines.count > kMaxLogLines) {
+        [logLines removeObjectsInRange:NSMakeRange(0, logLines.count - kMaxLogLines)];
+    }
+
+    if (current.navController.view.hidden) {
+        logNeedsReload = YES;
+        return;
+    }
+
+    [current.logTableView reloadData];
+    if (logLines.count > 0) {
+        NSIndexPath *lastPath = [NSIndexPath indexPathForRow:logLines.count - 1 inSection:0];
+        [current.logTableView scrollToRowAtIndexPath:lastPath atScrollPosition:UITableViewScrollPositionBottom animated:NO];
+    }
+}
+
 + (void)_appendToLog:(NSString *)line {
     if (line.length == 0) {
         return;
     }
-
-    NSIndexPath *indexPath = [NSIndexPath indexPathForRow:logLines.count inSection:0];
     [logLines addObject:line];
-    UIView.animationsEnabled = NO;
-    [current.logTableView beginUpdates];
-    [current.logTableView
-        insertRowsAtIndexPaths:@[indexPath]
-        withRowAnimation:UITableViewRowAnimationNone];
-    [current.logTableView endUpdates];
-    UIView.animationsEnabled = YES;
-
-    [current.logTableView 
-        scrollToRowAtIndexPath:indexPath
-        atScrollPosition:UITableViewScrollPositionBottom animated:NO];
+    if (logLines.count > kMaxLogLines) {
+        [logLines removeObjectsInRange:NSMakeRange(0, logLines.count - kMaxLogLines)];
+    }
+    if (current.navController.view.hidden) {
+        logNeedsReload = YES;
+        return;
+    }
+    [current.logTableView reloadData];
+    if (logLines.count > 0) {
+        NSIndexPath *lastPath = [NSIndexPath indexPathForRow:logLines.count - 1 inSection:0];
+        [current.logTableView scrollToRowAtIndexPath:lastPath atScrollPosition:UITableViewScrollPositionBottom animated:NO];
+    }
 }
 
 + (void)appendToLog:(NSString *)string {
-    dispatch_async(dispatch_get_main_queue(), ^(void){
-        NSArray *lines = [string componentsSeparatedByCharactersInSet:
-            NSCharacterSet.newlineCharacterSet];
-        for (NSString *line in lines) {
-            [self _appendToLog:line];
+    if (string.length == 0) {
+        return;
+    }
+    NSArray *lines = [string componentsSeparatedByCharactersInSet:NSCharacterSet.newlineCharacterSet];
+    BOOL shouldSchedule = NO;
+    os_unfair_lock_lock(&logLock);
+    for (NSString *line in lines) {
+        if (line.length > 0) {
+            [pendingLogLines addObject:line];
         }
-    });
+    }
+    if (pendingLogLines.count > kMaxLogLines) {
+        [pendingLogLines removeObjectsInRange:NSMakeRange(0, pendingLogLines.count - kMaxLogLines)];
+    }
+    if (!logFlushScheduled && pendingLogLines.count > 0) {
+        logFlushScheduled = YES;
+        shouldSchedule = YES;
+    }
+    os_unfair_lock_unlock(&logLock);
+
+    if (shouldSchedule) {
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.1 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+            [self _flushPendingLogs];
+        });
+    }
 }
 
 + (BOOL)handleExitCode:(int)code {
     if (!current) return NO;
     dispatch_async(dispatch_get_main_queue(), ^(void){
+        [self _flushPendingLogs];
         if (current.navController.view.hidden) {
             [current actionToggleLogOutput];
         }
@@ -200,7 +272,7 @@ static PLLogOutputView* current;
             NSCharacterSet.newlineCharacterSet];
 
         // Print last 100 lines from latestlog.txt
-        for (int i = (lines.count > 100) ? lines.count - 100 : 0; i < lines.count; i++) {
+        for (int i = (lines.count > 100) ? (int)lines.count - 100 : 0; i < lines.count; i++) {
             [self _appendToLog:lines[i]];
         }
 

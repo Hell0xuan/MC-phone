@@ -16,7 +16,12 @@
 #include <dlfcn.h>
 #include <libgen.h>
 #include <stdlib.h>
+#include <os/lock.h>
 #include <stdatomic.h>
+#include <string.h>
+
+static os_unfair_lock g_inputEventLock = OS_UNFAIR_LOCK_INIT;
+static GLFWInputEvent g_pumpEventsBuffer[8000];
 
 #include "jni.h"
 #include "glfw_keycodes.h"
@@ -268,16 +273,21 @@ void pojavPumpEvents(void* window) {
         setInputReady = YES;
         CallbackBridge_nativeSetInputReady(YES);
     }
-    //__android_log_print(ANDROID_LOG_INFO, "input_bridge_v3", "pojavPumpevents %d", eventCounter);
-    size_t counter = atomic_load_explicit(&eventCounter, memory_order_acquire);
     if((cLastX != cursorX || cLastY != cursorY) && GLFW_invoke_CursorPos) {
         cLastX = cursorX;
         cLastY = cursorY;
         if (isUseStackQueueCall)
             GLFW_invoke_CursorPos(window, cursorX, cursorY);
     }
+    os_unfair_lock_lock(&g_inputEventLock);
+    size_t counter = atomic_load_explicit(&eventCounter, memory_order_relaxed);
+    if (counter > 0) {
+        memcpy(g_pumpEventsBuffer, events, counter * sizeof(GLFWInputEvent));
+        atomic_store_explicit(&eventCounter, 0, memory_order_relaxed);
+    }
+    os_unfair_lock_unlock(&g_inputEventLock);
     for(size_t i = 0; i < counter; i++) {
-        GLFWInputEvent event = events[i];
+        GLFWInputEvent event = g_pumpEventsBuffer[i];
         switch(event.type) {
             case EVENT_TYPE_CHAR:
                 if(GLFW_invoke_Char) GLFW_invoke_Char(window, event.i1);
@@ -304,10 +314,9 @@ void pojavPumpEvents(void* window) {
                 break;
         }
     }
-    atomic_store_explicit(&eventCounter, counter, memory_order_release);
 }
 void pojavRewindEvents() {
-    atomic_store_explicit(&eventCounter, 0, memory_order_release);
+    // Drained atomically in pojavPumpEvents to prevent dropping concurrent input events
 }
 
 JNIEXPORT void JNICALL
@@ -332,7 +341,8 @@ Java_org_lwjgl_glfw_GLFW_glfwSetCursorPos(JNIEnv *env, jclass clazz, jlong windo
 }
 
 void sendData(short type, int i1, int i2, short i3, short i4) {
-    size_t counter = atomic_load_explicit(&eventCounter, memory_order_acquire);
+    os_unfair_lock_lock(&g_inputEventLock);
+    size_t counter = atomic_load_explicit(&eventCounter, memory_order_relaxed);
     if (counter < 7999) {
         GLFWInputEvent *event = &events[counter++];
         event->type = type;
@@ -340,12 +350,14 @@ void sendData(short type, int i1, int i2, short i3, short i4) {
         event->i2 = i2;
         event->i3 = i3;
         event->i4 = i4;
+        atomic_store_explicit(&eventCounter, counter, memory_order_relaxed);
     }
-    atomic_store_explicit(&eventCounter, counter, memory_order_release);
+    os_unfair_lock_unlock(&g_inputEventLock);
 }
 
 void sendDataFloat(short type, float i1, float i2, short i3, short i4) {
-    size_t counter = atomic_load_explicit(&eventCounter, memory_order_acquire);
+    os_unfair_lock_lock(&g_inputEventLock);
+    size_t counter = atomic_load_explicit(&eventCounter, memory_order_relaxed);
     if (counter < 7999) {
         GLFWInputEvent *event = &events[counter++];
         event->type = type;
@@ -353,8 +365,9 @@ void sendDataFloat(short type, float i1, float i2, short i3, short i4) {
         event->f2 = i2;
         event->i3 = i3;
         event->i4 = i4;
+        atomic_store_explicit(&eventCounter, counter, memory_order_relaxed);
     }
-    atomic_store_explicit(&eventCounter, counter, memory_order_release);
+    os_unfair_lock_unlock(&g_inputEventLock);
 }
 
 void closeGLFWWindow() {
@@ -429,7 +442,7 @@ void CallbackBridge_nativeSetInputReady(BOOL inputReady) {
             GLFW_invoke_FramebufferSize((void*) showingWindow, windowWidth, windowHeight);
         }
         if (GLFW_invoke_WindowSize) {
-            GLFW_invoke_FramebufferSize((void*) showingWindow, windowWidth, windowHeight);
+            GLFW_invoke_WindowSize((void*) showingWindow, windowWidth, windowHeight);
         }
     }
 }

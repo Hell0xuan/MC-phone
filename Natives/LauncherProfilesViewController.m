@@ -1,3 +1,4 @@
+#import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #import "LauncherMenuViewController.h"
 #import "LauncherNavigationController.h"
 #import "LauncherPreferences.h"
@@ -15,6 +16,7 @@
 #import "installer/FabricInstallViewController.h"
 #import "installer/ForgeInstallViewController.h"
 #import "installer/ModpackInstallViewController.h"
+#import "installer/modpack/ModpackAPI.h"
 #import "ios_uikit_bridge.h"
 #import "utils.h"
 
@@ -23,7 +25,7 @@ typedef NS_ENUM(NSUInteger, LauncherProfilesTableSection) {
     kProfiles
 };
 
-@interface LauncherProfilesViewController () //<UIContextMenuInteractionDelegate>
+@interface LauncherProfilesViewController () <UIDocumentPickerDelegate> //<UIContextMenuInteractionDelegate>
 
 @property(nonatomic) UIBarButtonItem *createButtonItem;
 @end
@@ -73,6 +75,12 @@ typedef NS_ENUM(NSUInteger, LauncherProfilesTableSection) {
             actionWithTitle:@"Modpack" image:nil
             identifier:@"modpack" handler:^(UIAction *action) {
                 [self actionCreateModpackProfile];
+            }],
+        [UIAction
+            actionWithTitle:localize(@"profile.title.import_mrpack", nil)
+            image:[UIImage systemImageNamed:@"square.and.arrow.down"]
+            identifier:@"import_mrpack" handler:^(UIAction *action) {
+                [self actionImportMrpack];
             }]
     ]];
     self.createButtonItem = [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemAdd menu:createMenu];
@@ -116,6 +124,46 @@ typedef NS_ENUM(NSUInteger, LauncherProfilesTableSection) {
 - (void)actionCreateModpackProfile {
     ModpackInstallViewController *vc = [ModpackInstallViewController new];
     [self presentNavigatedViewController:vc];
+}
+
+- (void)actionImportMrpack {
+    NSMutableArray<UTType *> *types = [NSMutableArray new];
+    UTType *mrpackType = [UTType typeWithFilenameExtension:@"mrpack"];
+    if (mrpackType) {
+        [types addObject:mrpackType];
+    }
+    [types addObject:UTTypeZIP];
+    [types addObject:UTTypeData];
+
+    UIDocumentPickerViewController *documentPicker = [[UIDocumentPickerViewController alloc]
+        initForOpeningContentTypes:types
+        asCopy:YES];
+    documentPicker.delegate = self;
+    documentPicker.modalPresentationStyle = UIModalPresentationFormSheet;
+    [self presentViewController:documentPicker animated:YES completion:nil];
+}
+
+- (void)importMrpackAtURL:(NSURL *)url {
+    if (!url) {
+        return;
+    }
+    NSString *tempFilename = [NSString stringWithFormat:@"%@_%@", NSUUID.UUID.UUIDString, url.lastPathComponent ?: @"import.mrpack"];
+    NSString *tempPath = [NSTemporaryDirectory() stringByAppendingPathComponent:tempFilename];
+    NSError *error = nil;
+    [NSFileManager.defaultManager removeItemAtPath:tempPath error:nil];
+    if (![NSFileManager.defaultManager copyItemAtURL:url toURL:[NSURL fileURLWithPath:tempPath] error:&error]) {
+        showDialog(localize(@"Error", nil), error.localizedDescription ?: @"Failed to read selected .mrpack file.");
+        return;
+    }
+    [ModpackAPI installModpackFromLocalFile:tempPath];
+}
+
+- (void)documentPicker:(UIDocumentPickerViewController *)controller didPickDocumentsAtURLs:(NSArray<NSURL *> *)urls {
+    [self importMrpackAtURL:urls.firstObject];
+}
+
+- (void)documentPicker:(UIDocumentPickerViewController *)controller didPickDocumentAtURL:(NSURL *)url {
+    [self importMrpackAtURL:url];
 }
 
 - (void)actionEditProfile:(NSDictionary *)profile {

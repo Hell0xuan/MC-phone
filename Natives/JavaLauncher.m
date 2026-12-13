@@ -7,6 +7,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <pthread.h>
 #include <unistd.h>
 
 #include "utils.h"
@@ -63,6 +64,7 @@ void init_loadDefaultEnv() {
     setenv("MVK_CONFIG_FAST_MATH_ENABLED", "1", 1);
     setenv("MVK_CONFIG_USE_COMMAND_POOLING", "1", 1);
     setenv("MVK_CONFIG_PREALLOCATE_DESCRIPTORS", "1", 1);
+    setenv("MVK_CONFIG_PERFORMANCE_TRACKING", "0", 1);
 
     // GL4ES VAO acceleration & skip redundant GL error checking in non-debug mode
     setenv("LIBGL_VAO", "1", 1);
@@ -124,6 +126,7 @@ void init_loadCustomJvmFlags(int* argc, const char** argv) {
 
 int launchJVM(NSString *username, id launchTarget, int width, int height, int minVersion) {
     NSLog(@"[JavaLauncher] Beginning JVM launch");
+    pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0);
 
     init_loadDefaultEnv();
     init_loadCustomEnv();
@@ -259,7 +262,8 @@ int launchJVM(NSString *username, id launchTarget, int width, int height, int mi
     if (!launchJar) {
         margv[++margc] = "-Djava.system.class.loader=net.kdt.pojavlaunch.PojavClassLoader";
     }
-    margv[++margc] = "-Xms128M";
+    int initMem = launchJar ? MIN(allocmem, 128) : MIN(allocmem, MAX(256, allocmem / 2));
+    margv[++margc] = [NSString stringWithFormat:@"-Xms%dM", initMem].UTF8String;
     margv[++margc] = [NSString stringWithFormat:@"-Xmx%dM", allocmem].UTF8String;
     margv[++margc] = [NSString stringWithFormat:@"-Djava.library.path=%@/Frameworks", NSBundle.mainBundle.bundlePath].UTF8String;
     margv[++margc] = [NSString stringWithFormat:@"-Duser.dir=%@", gameDir].UTF8String;
@@ -268,7 +272,9 @@ int launchJVM(NSString *username, id launchTarget, int width, int height, int mi
     margv[++margc] = [NSString stringWithFormat:@"-DUIScreen.maximumFramesPerSecond=%d", (int)UIScreen.mainScreen.maximumFramesPerSecond].UTF8String;
     margv[++margc] = "-Dorg.lwjgl.glfw.checkThread0=false";
     margv[++margc] = "-Dorg.lwjgl.system.allocator=system";
-    //margv[++margc] = "-Dorg.lwjgl.util.NoChecks=true";
+    if (!debugLogEnabled) {
+        margv[++margc] = "-Dorg.lwjgl.util.NoChecks=true";
+    }
     margv[++margc] = "-Dlog4j2.formatMsgNoLookups=true";
 
     // Preset OpenGL libname
@@ -299,6 +305,9 @@ int launchJVM(NSString *username, id launchTarget, int width, int height, int mi
     // Disable Forge 1.16.x early progress window
     margv[++margc] = "-Dfml.earlyprogresswindow=false";
 
+    // Disable hsperfdata shared memory file writes to avoid flash I/O stutters
+    margv[++margc] = "-XX:+PerfDisableSharedMem";
+
     // Load java
     NSString *libjlipath8 = [NSString stringWithFormat:@"%@/lib/jli/libjli.dylib", javaHome]; // java 8
     NSString *libjlipath11 = [NSString stringWithFormat:@"%@/lib/libjli.dylib", javaHome]; // java 11+
@@ -320,6 +329,26 @@ int launchJVM(NSString *username, id launchTarget, int width, int height, int mi
     margv[++margc] = "-Dcacio.font.fontscaler=sun.font.FreetypeFontScaler";
     margv[++margc] = [NSString stringWithFormat:@"-Dcacio.managed.screensize=%dx%d", width, height].UTF8String;
     margv[++margc] = "-Dswing.defaultlaf=javax.swing.plaf.metal.MetalLookAndFeel";
+    // Apply low-pause G1GC tuning on Java 11+ unless user specifies a custom GC
+    if (!launchJar && !isJava8) {
+        NSString *customJvmArgs = [PLProfiles resolveKeyForCurrentProfile:@"javaArgs"] ?: @"";
+        BOOL hasCustomGC = [customJvmArgs containsString:@"UseG1GC"] ||
+                           [customJvmArgs containsString:@"UseZGC"] ||
+                           [customJvmArgs containsString:@"UseShenandoahGC"] ||
+                           [customJvmArgs containsString:@"UseParallelGC"] ||
+                           [customJvmArgs containsString:@"UseSerialGC"];
+        if (!hasCustomGC) {
+            margv[++margc] = "-XX:+UseG1GC";
+            margv[++margc] = "-XX:+ParallelRefProcEnabled";
+            margv[++margc] = "-XX:MaxGCPauseMillis=30";
+            margv[++margc] = "-XX:G1NewSizePercent=20";
+            margv[++margc] = "-XX:G1MaxNewSizePercent=40";
+            margv[++margc] = allocmem >= 1536 ? "-XX:G1HeapRegionSize=8M" : "-XX:G1HeapRegionSize=4M";
+            margv[++margc] = "-XX:G1ReservePercent=15";
+            margv[++margc] = "-XX:InitiatingHeapOccupancyPercent=20";
+        }
+    }
+
     if (isJava8) {
         // Setup Caciocavallo
         margv[++margc] = "-Dawt.toolkit=net.java.openjdk.cacio.ctc.CTCToolkit";
