@@ -3,6 +3,7 @@
 
 #include <dlfcn.h>
 #include <string.h>
+#include "EGL/egl.h"
 #include "EGL/eglext.h"
 #include "EGL/eglext_angle.h"
 #include "bridge_tbl.h"
