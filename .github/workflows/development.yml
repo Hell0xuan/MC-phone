@@ -81,10 +81,10 @@ jobs:
 
       - name: Set up JDK 8
         uses: actions/setup-java@v4
-      with:
-        distribution: zulu
+        with:
+          distribution: zulu
           java-version: '8'
-  - name: Install build tools
+      - name: Install build tools
         run: brew install make ldid cmake
       - name: Build for ${{ matrix.platform_name }}
         run: |
