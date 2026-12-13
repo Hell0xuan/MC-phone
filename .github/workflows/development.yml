@@ -81,10 +81,10 @@ jobs:
 
       - name: Clone submodules
         run: |
-          git clone --depth 1 https://github.com/khanhduytran0/DBNumberedSlider Natives/external/DBNumberedSlider
-          git clone --depth 1 -b jev/main https://github.com/khanhduytran0/fishhook Natives/external/fishhook
-          git clone --depth 1 https://github.com/AFNetworking/AFNetworking Natives/external/AFNetworking
-          git clone --depth 1 https://github.com/MobileGL-Dev/MobileGlues Natives/external/MobileGlues
+          git clone https://github.com/khanhduytran0/DBNumberedSlider Natives/external/DBNumberedSlider && git -C Natives/external/DBNumberedSlider checkout -q 4eddc68b5f92247f8afc0f6114d1b92b338749f4
+          git clone https://github.com/khanhduytran0/fishhook Natives/external/fishhook && git -C Natives/external/fishhook checkout -q ab23646149fd8594545668754a1b7ded56a1b9af
+          git clone https://github.com/AFNetworking/AFNetworking Natives/external/AFNetworking && git -C Natives/external/AFNetworking checkout -q d9f589cc2c1fe9d55eb5eea00558010afea7a41e
+          git clone https://github.com/MobileGL-Dev/MobileGlues Natives/external/MobileGlues && git -C Natives/external/MobileGlues checkout -q f0fb4d32794a130f4021342605a751ef2d0f84d8 && git -C Natives/external/MobileGlues submodule update --init --recursive
       - name: Set up JDK 8
         uses: actions/setup-java@v4
         with:
