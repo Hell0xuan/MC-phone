@@ -85,7 +85,7 @@ jobs:
           git clone https://github.com/khanhduytran0/fishhook Natives/external/fishhook && git -C Natives/external/fishhook checkout -q ab23646149fd8594545668754a1b7ded56a1b9af
           git clone https://github.com/AFNetworking/AFNetworking Natives/external/AFNetworking && git -C Natives/external/AFNetworking checkout -q d9f589cc2c1fe9d55eb5eea00558010afea7a41e
           git clone https://github.com/MobileGL-Dev/MobileGlues Natives/external/MobileGlues && git -C Natives/external/MobileGlues checkout -q f0fb4d32794a130f4021342605a751ef2d0f84d8 && git -C Natives/external/MobileGlues submodule update --init --recursive
-          mkdir -p Natives/external/UnzipKit && cp -R Natives/resources/Frameworks/UnzipKit.framework/Headers/* Natives/external/UnzipKit/
+          git clone --depth 1 https://github.com/abbeycode/UnzipKit /tmp/UnzipKit && mkdir -p Natives/external/UnzipKit && cp -R /tmp/UnzipKit/Source/* Natives/external/UnzipKit/
       - name: Set up JDK 8
         uses: actions/setup-java@v4
         with:
